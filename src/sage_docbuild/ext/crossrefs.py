@@ -23,6 +23,7 @@ import sys
 import types
 import typing
 
+from sphinx import addnodes
 from sphinx.ext import intersphinx
 from sphinx.util import logging as sphinx_logging
 from sphinx.util.inspect import safe_getattr
@@ -111,6 +112,15 @@ def set_intersphinx_mappings(app, config):
     Add precompiled inventory (the objects.inv)
     """
     app.config.intersphinx_mapping = {}
+
+    if config.sage_docbuild_unified:
+        # All Sage documents share one environment.  Only external projects
+        # need inventories; never consult stale inventories from a split build.
+        app.config.intersphinx_mapping = {
+            key: _intersphinx_mapping(key) for key in _intersphinx_targets
+        }
+        intersphinx.validate_intersphinx_mapping(app, config)
+        return
 
     refpath = os.path.join(SAGE_DOC, "html", "en", "reference")
     invpath = os.path.join(SAGE_DOC, "inventory", "en", "reference")
@@ -524,6 +534,20 @@ def _is_type_parameter(node, reftarget):
     return name in _type_parameter_names(node.get('py:module'))
 
 
+def render_type_parameters(app, doctree):
+    """Keep type parameters plain even when another module documents that name.
+
+    Waiting for ``missing-reference`` is too late in a unified build: a type
+    parameter such as ``F`` can accidentally match unrelated classes in the
+    Python domain before that event is emitted.
+    """
+    for node in list(doctree.findall(addnodes.pending_xref)):
+        if (node.get('refdomain') == 'py'
+                and node.get('reftype') in {'class', 'obj'}
+                and _is_type_parameter(node, node.get('reftarget', ''))):
+            node.replace_self(node.children)
+
+
 def find_sage_dangling_links(app, env, node, contnode):
     r"""
     Try to find dangling link in local module imports or all.py.
@@ -709,6 +733,8 @@ def setup(app):
     """
     Register this extension with Sphinx.
     """
+    app.add_config_value('sage_docbuild_unified', False, 'env', types={bool})
+    app.connect('doctree-read', render_type_parameters)
     # When building the standard docs, app.srcdir is set to SAGE_DOC_SRC +
     # 'LANGUAGE/DOCNAME'.
     if not app.srcdir.is_relative_to(SAGE_DOC_SRC):

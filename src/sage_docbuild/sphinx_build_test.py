@@ -1,0 +1,280 @@
+"""Exercise source generation and Sphinx's parallel, incremental build path."""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip('sphinx')
+pytest.importorskip('sage_docbuild')
+
+from sage_docbuild.ext.sphinx_build import GENERATED, prepare_reference
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding='utf-8')
+
+
+def fixture(tmp_path):
+    source = tmp_path / 'source with spaces'
+    modules = tmp_path / 'modules'
+    root = Path(__file__).resolve().parents[1]
+    write(source / 'conf.py', f'''
+import sys
+sys.path.insert(0, {str(root)!r})
+import sage_docbuild
+sage_docbuild.__path__.append({str(modules)!r})
+extensions = ['sphinx.ext.autodoc', 'sage_docbuild.ext.sphinx_build',
+              'sage_docbuild.ext.bibtex']
+project = 'Direct Sphinx fixture'
+html_theme = 'basic'
+bibtex_bibfiles = ['references.bib']
+bibtex_default_style = 'sage'
+bibtex_cite_id = '{{key}}'
+sage_bibtex_auto_bibliography = False
+''')
+    write(source / 'references.bib', '''@misc{Example,
+    author = {Example, Alice}, title = {A shared reference}, year = {2026}
+}
+''')
+    write(source / 'index.rst', '''Documentation
+=============
+
+.. toctree::
+
+   reference/index
+''')
+    write(source / 'reference/index.rst', 'Reference\n=========\n')
+    for name, title in [('alpha', 'First section'), ('beta', 'Second section')]:
+        write(source / f'reference/{name}/index.rst', f'''{title}
+{'=' * len(title)}
+
+.. toctree::
+
+   sage_docbuild/fixture_{name}
+''')
+    write(modules / 'fixture_alpha.py', '''"""Alpha module.
+
+See :func:`sage_docbuild.fixture_beta.target` and [Example]_.
+"""
+
+def caller():
+    """The original documentation."""
+''')
+    write(modules / 'fixture_beta.py', '''"""Beta module.
+
+See :func:`sage_docbuild.fixture_alpha.caller` and :cite:p:`Example`.
+"""
+
+def target():
+    """The cross-reference target."""
+''')
+    write(source / 'reference/references/index.rst', '''References
+==========
+
+.. bibliography::
+   :all:
+''')
+    return source, modules
+
+
+def sphinx(source, output, jobs=2, builder='html'):
+    result = subprocess.run(
+        [sys.executable, '-m', 'sphinx', '-b', builder, '-j', str(jobs),
+         '-W', '--keep-going', str(source), str(output)],
+        text=True, capture_output=True, check=False,
+        env={**os.environ, 'PYTHONNOUSERSITE': '1'},
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout
+
+
+def test_clean_parallel_and_incremental_build(tmp_path):
+    source, modules = fixture(tmp_path)
+    output = tmp_path / 'parallel html'
+    assert not list(source.glob('reference/*/sage_docbuild/*.rst'))
+    sphinx(source, output)
+    alpha_path = 'reference/alpha/sage_docbuild/fixture_alpha.html'
+    beta_path = 'reference/beta/sage_docbuild/fixture_beta.html'
+    alpha = (output / alpha_path).read_text()
+    beta = (output / beta_path).read_text()
+    assert '../../beta/sage_docbuild/fixture_beta.html#sage_docbuild.fixture_beta.target' in alpha
+    assert '../../alpha/sage_docbuild/fixture_alpha.html#sage_docbuild.fixture_alpha.caller' in beta
+    assert '../../references/index.html#example' in alpha
+    assert '../../references/index.html#example' in beta
+    assert (output / 'objects.inv').is_file()
+    assert (output / 'searchindex.js').is_file()
+    assert not list(source.rglob('citations.pickle'))
+    assert not list(output.rglob('inventory'))
+
+    generated = list(source.glob('reference/*/sage_docbuild/*.rst'))
+    mtimes = {path: path.stat().st_mtime_ns for path in generated}
+    assert 'no targets are out of date' in sphinx(source, output)
+    assert mtimes == {path: path.stat().st_mtime_ns for path in generated}
+
+    write(modules / 'fixture_alpha.py', (modules / 'fixture_alpha.py').read_text().replace(
+        'The original documentation.', 'The edited module documentation.'))
+    sphinx(source, output)
+    assert 'The edited module documentation.' in (output / alpha_path).read_text()
+
+    bibliography = source / 'references.bib'
+    write(bibliography, bibliography.read_text().replace('A shared reference', 'An updated reference'))
+    sphinx(source, output)
+    assert 'An updated reference' in (output / 'reference/references/index.html').read_text()
+
+    serial = tmp_path / 'serial html'
+    sphinx(source, serial, jobs=1)
+    assert (output / 'objects.inv').read_bytes() == (serial / 'objects.inv').read_bytes()
+    def search_index(directory):
+        data = (directory / 'searchindex.js').read_text()
+        index = json.loads(data.removeprefix('Search.setIndex(').removesuffix(')'))
+        # Sphinx retains empty term buckets after an incremental edit.  They
+        # have no search hits, and a clean build does not create them.
+        for key in ('terms', 'titleterms'):
+            index[key] = {term: hits for term, hits in index[key].items() if hits != []}
+        return index
+
+    assert search_index(output) == search_index(serial)
+
+
+def test_generator_removes_only_owned_pages(tmp_path, monkeypatch):
+    import sage_docbuild
+    source, modules = fixture(tmp_path)
+    monkeypatch.setattr(sage_docbuild, '__path__', [*sage_docbuild.__path__, str(modules)])
+    reference = source / 'reference'
+    prepare_reference(reference)
+    generated = reference / 'alpha/sage_docbuild/fixture_alpha.rst'
+    assert generated.read_text().startswith(GENERATED)
+    manual = reference / 'alpha/sage_docbuild/handwritten.rst'
+    write(manual, 'Handwritten\n===========\n')
+    write(reference / 'alpha/index.rst', 'First section\n=============\n')
+    prepare_reference(reference)
+    assert not generated.exists()
+    assert manual.read_text() == 'Handwritten\n===========\n'
+
+
+def test_shared_module_and_footer(tmp_path):
+    source, modules = fixture(tmp_path)
+    write(source / 'reference/footer.txt', '''Indices
+=======
+
+* `Index <../genindex.html>`_
+* `Module Index <../py-modindex.html>`_
+* `Search Page <../search.html>`_
+''')
+    beta = source / 'reference/beta/index.rst'
+    write(beta, beta.read_text() + '''
+   sage_docbuild/fixture_alpha
+
+.. include:: ../footer.txt
+''')
+    output = tmp_path / 'html'
+    sphinx(source, output)
+    page = (output / 'reference/beta/index.html').read_text()
+    for name in ('genindex', 'py-modindex', 'search'):
+        assert f'../../{name}.html' in page
+    alias = (output / 'reference/beta/sage_docbuild/fixture_alpha.html').read_text()
+    assert '../../alpha/sage_docbuild/fixture_alpha.html' in alias
+    assert 'The original documentation.' not in alias
+
+
+def test_cython_module_title(tmp_path):
+    pytest.importorskip('sage.rings.integer')
+    reference = tmp_path / 'reference'
+    write(reference / 'integers/index.rst', '''Integers
+========
+
+.. toctree::
+
+   sage/rings/integer
+''')
+    prepare_reference(reference)
+    source = (reference / 'integers/sage/rings/integer.rst').read_text()
+    assert r'Elements of the ring `\ZZ` of integers' in source
+    assert '\nFile: ' not in source
+
+
+def test_type_parameter_does_not_link_to_another_module(tmp_path):
+    pytest.importorskip('sage.env')
+    source, modules = fixture(tmp_path)
+    conf = source / 'conf.py'
+    write(conf, conf.read_text() + "\nextensions.append('sage_docbuild.ext.crossrefs')\n")
+    write(modules / 'fixture_alpha.py', '''"""Generic function.
+
+An ordinary link to :class:`sage_docbuild.fixture_beta.F` still works.
+"""
+
+def identity[F](value: F) -> F:
+    """Return the value."""
+    return value
+''')
+    write(modules / 'fixture_beta.py', '''"""Unrelated class."""
+
+class F:
+    """An unrelated object with the same short name."""
+''')
+    output = tmp_path / 'html'
+    sphinx(source, output)
+    page = (output / 'reference/alpha/sage_docbuild/fixture_alpha.html').read_text()
+    assert page.count('fixture_beta.html#sage_docbuild.fixture_beta.F') == 1
+
+
+def test_generator_root_through_editable_package_symlink(tmp_path, monkeypatch):
+    sage_env = pytest.importorskip('sage.env')
+    from sage_docbuild import __main__ as docbuild
+
+    checkout = tmp_path / 'checkout'
+    main = checkout / 'src/sage_docbuild/__main__.py'
+    write(main, '')
+    write(checkout / 'tools/bootstrap-docs.py', '')
+    package = tmp_path / 'editable package'
+    package.symlink_to(main.parent, target_is_directory=True)
+    monkeypatch.setattr(docbuild, '__file__', str(package / '__main__.py'))
+    monkeypatch.setattr(sage_env, 'SAGE_ROOT', None)
+    assert docbuild.sage_root_for(tmp_path / 'separate build/src/doc') == checkout
+
+
+def test_inherited_generic_constructor_keeps_qualified_annotations(tmp_path):
+    pytest.importorskip('sage.env')
+    source, modules = fixture(tmp_path)
+    conf = source / 'conf.py'
+    write(conf, conf.read_text().replace('sphinx.ext.autodoc', 'sage_docbuild.ext.sage_autodoc')
+          + "\nextensions.append('sage_docbuild.ext.crossrefs')\n")
+    write(modules / 'fixture_alpha.py', '''from __future__ import annotations
+
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from sage_docbuild.fixture_types import Ring
+
+class Generic[T]:
+    """A generic class with a deferred annotation."""
+    def __init__(self, value: T, ring: Ring | None = None):
+        """Initialize the object."""
+
+class Child(Generic[int]):
+    """A class inheriting its generic constructor."""
+''')
+    write(modules / 'fixture_beta.py', '''"""Unrelated names."""
+class Ring:
+    """An unrelated ring."""
+''')
+    write(modules / 'fixture_types.py', '''"""Deferred types."""
+class Ring:
+    """The intended ring."""
+''')
+    write(source / 'reference/types/index.rst', '''Types
+=====
+
+.. toctree::
+
+   sage_docbuild/fixture_types
+''')
+    output = tmp_path / 'html'
+    sphinx(source, output)
+    page = (output / 'reference/alpha/sage_docbuild/fixture_alpha.html').read_text()
+    assert page.count('fixture_types.html#sage_docbuild.fixture_types.Ring') >= 2
+    assert 'fixture_beta.html#sage_docbuild.fixture_beta.Ring' not in page

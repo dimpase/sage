@@ -192,3 +192,17 @@ endforeach
 # Custom target for building the complete documentation
 alias_target('doc-html', [reference_html, other_documents_html])
 alias_target('doc-pdf', [reference_pdf, other_documents_pdf])
+
+# One Sphinx environment for all English manuals.  Sphinx itself determines
+# which files need rebuilding, including dependencies in autodoc and BibTeX.
+sphinx_environment = environment()
+sphinx_environment.append('PYTHONPATH', meson.project_source_root() / 'src')
+run_target(
+  'doc-html-sphinx',
+  command: [
+    py, '-m', 'sphinx', '-b', 'html', '-j', get_option('sphinx-jobs').to_string(),
+    meson.current_build_dir() / 'en', meson.current_build_dir() / 'sphinx-html/en',
+  ],
+  env: sphinx_environment,
+  depends: doc_bootstrap,
+)

@@ -83,6 +83,36 @@ function's documentation.  Type
     $ meson compile -C builddir
     $ meson compile -C builddir doc-html-reference-reference_top
 
+Building directly with Sphinx
+=============================
+
+The English manuals can also be built as one Sphinx project, including the
+curated reference manual.  With Sage and its documentation dependencies
+installed in the active Python environment, run from the source checkout::
+
+    python -m sphinx -b html -j 4 src/doc/en build/sphinx-html/en
+
+Open ``build/sphinx-html/en/index.html`` to view the result.  This is an
+opt-in build while the transition from the split manuals is being tested.
+It generates the missing reference pages and package documentation on the
+first run; no preceding ``sage --docbuild`` or inventory build is needed.
+Generated module pages retain the existing reference-manual URLs.
+
+Sphinx manages the parallel workers (``-j``), cross-references, search index,
+and incremental cache.  Rerun the same command after editing documentation,
+module docstrings, or bibliography files.  Use ``-W --keep-going`` to make
+warnings fail the build, or ``-E`` to discard the cached environment.  The
+source directory must be writable when generated pages need to change.
+
+For a Meson build, the corresponding target uses the documentation source
+copies in the build directory::
+
+    meson configure builddir -Dsphinx-jobs=4
+    meson compile -C builddir doc-html-sphinx
+
+Its output is in ``builddir/src/doc/sphinx-html/en``.  The existing ``doc-html``
+and ``doc-pdf`` targets still build the split manuals, including translations.
+
 .. _chapter-sage_manuals_links:
 
 Hyperlinks
