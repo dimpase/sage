@@ -103,6 +103,8 @@ and incremental cache.  Rerun the same command after editing documentation,
 module docstrings, or bibliography files.  Use ``-W --keep-going`` to make
 warnings fail the build, or ``-E`` to discard the cached environment.  The
 source directory must be writable when generated pages need to change.
+An installed MathJax is copied into the HTML output; otherwise the pages use
+the MathJax CDN to render mathematics.
 
 For a Meson build, the corresponding target uses the documentation source
 copies in the build directory::

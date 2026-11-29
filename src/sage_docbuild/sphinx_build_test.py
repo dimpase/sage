@@ -313,3 +313,36 @@ def test_catalogue_and_local_bibliography_keep_missing_citation_warnings(tmp_pat
     write(local, local.read_text() + '\nA broken reference: [MissingEntry]_.\n')
     log = sphinx(source, output, returncode=1)
     assert 'citation not found: MissingEntry' in log
+
+
+@pytest.mark.parametrize('mode', ['missing', 'installed', 'cdn'])
+def test_mathjax_assets_are_portable(tmp_path, monkeypatch, mode):
+    pytest.importorskip('sage.env')
+    config = Path(__file__).resolve().parents[1] / 'doc/en/conf.py'
+    if not config.is_file():
+        pytest.skip('requires the documentation source checkout')
+    mathjax = tmp_path / 'mathjax'
+    if mode != 'missing':
+        write(mathjax / 'tex-chtml.js', '// MathJax fixture\n')
+        write(mathjax / 'output/chtml/fonts/test.woff', 'font fixture\n')
+    monkeypatch.setenv('MATHJAX_DIR', str(mathjax))
+    monkeypatch.setenv('SAGE_USE_CDNS', 'yes' if mode == 'cdn' else 'no')
+    source = tmp_path / 'source'
+    write(source / 'conf.py', f'''import runpy
+globals().update(runpy.run_path({str(config)!r}))
+''')
+    write(source / 'index.rst', '''Mathematics
+===========
+
+Inline mathematics: :math:`x^2`.
+''')
+    output = tmp_path / 'html'
+    sphinx(source, output)
+    html = (output / 'index.html').read_text()
+    assert str(mathjax) not in html
+    if mode == 'installed':
+        assert 'src="_static/tex-chtml.js' in html
+        assert (output / '_static/tex-chtml.js').read_bytes() == (mathjax / 'tex-chtml.js').read_bytes()
+        assert (output / '_static/output/chtml/fonts/test.woff').is_file()
+    else:
+        assert 'https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js' in html

@@ -18,6 +18,7 @@ from sage_docbuild.conf import (  # noqa: E402
     extensions,
     html_common_static_path,
     html_theme_options,
+    mathjax_path,
 )
 
 extensions = [extension for extension in extensions if extension not in {
@@ -35,6 +36,15 @@ project = 'SageMath Documentation'
 html_title = project
 html_short_title = project
 html_static_path = [path for path in html_common_static_path if Path(path).is_dir()]
+# Copy an installed MathJax into the output so the HTML can be served anywhere.
+# Python-only Sage installations need not have that separate asset package.
+if '://' not in mathjax_path:
+    mathjax = Path(mathjax_path)
+    if mathjax.is_file():
+        html_static_path.append(str(mathjax.parent))
+        mathjax_path = mathjax.name
+    else:
+        mathjax_path = 'https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js'
 html_favicon = str(Path(os.environ['SAGE_DOC_SRC']) / 'common/static/favicon.ico')
 html_theme_options = dict(html_theme_options)
 html_theme_options.update({
