@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -82,15 +83,15 @@ def target():
     return source, modules
 
 
-def sphinx(source, output, jobs=2, builder='html'):
+def sphinx(source, output, jobs=2, builder='html', returncode=0):
     result = subprocess.run(
         [sys.executable, '-m', 'sphinx', '-b', builder, '-j', str(jobs),
          '-W', '--keep-going', str(source), str(output)],
         text=True, capture_output=True, check=False,
         env={**os.environ, 'PYTHONNOUSERSITE': '1'},
     )
-    assert result.returncode == 0, result.stdout + result.stderr
-    return result.stdout
+    assert result.returncode == returncode, result.stdout + result.stderr
+    return result.stdout + result.stderr
 
 
 def test_clean_parallel_and_incremental_build(tmp_path):
@@ -180,6 +181,20 @@ def test_shared_module_and_footer(tmp_path):
     alias = (output / 'reference/beta/sage_docbuild/fixture_alpha.html').read_text()
     assert '../../alpha/sage_docbuild/fixture_alpha.html' in alias
     assert 'The original documentation.' not in alias
+
+    # The same generated pages still work in an independent manual, without
+    # the unified extension, even after a unified build has prepared them.
+    standalone = tmp_path / 'standalone'
+    shutil.copytree(source / 'reference/beta', standalone)
+    shutil.copyfile(source / 'references.bib', standalone / 'references.bib')
+    write(standalone / 'conf.py', (source / 'conf.py').read_text().replace(
+        "'sage_docbuild.ext.sphinx_build',", ''))
+    write(standalone / 'index.rst', beta.read_text().replace(
+        '.. include:: ../footer.txt', '.. bibliography::\n   :all:'))
+    standalone_output = tmp_path / 'standalone html'
+    sphinx(standalone, standalone_output)
+    assert 'The original documentation.' in (
+        standalone_output / 'sage_docbuild/fixture_alpha.html').read_text()
 
 
 def test_cython_module_title(tmp_path):
@@ -278,3 +293,23 @@ class Ring:
     page = (output / 'reference/alpha/sage_docbuild/fixture_alpha.html').read_text()
     assert page.count('fixture_types.html#sage_docbuild.fixture_types.Ring') >= 2
     assert 'fixture_beta.html#sage_docbuild.fixture_beta.Ring' not in page
+
+
+def test_catalogue_and_local_bibliography_keep_missing_citation_warnings(tmp_path):
+    source, modules = fixture(tmp_path)
+    conf = source / 'conf.py'
+    write(conf, conf.read_text() + "\nsuppress_warnings = ['bibtex.duplicate_citation']\n")
+    local = source / 'reference/alpha/index.rst'
+    write(local, local.read_text() + '''
+.. bibliography::
+   :filter: False
+
+   Example
+''')
+    output = tmp_path / 'html'
+    sphinx(source, output)
+    assert 'A shared reference' in (output / 'reference/alpha/index.html').read_text()
+    assert 'A shared reference' in (output / 'reference/references/index.html').read_text()
+    write(local, local.read_text() + '\nA broken reference: [MissingEntry]_.\n')
+    log = sphinx(source, output, returncode=1)
+    assert 'citation not found: MissingEntry' in log

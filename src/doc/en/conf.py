@@ -26,6 +26,10 @@ extensions = [extension for extension in extensions if extension not in {
 extensions += ['sage_docbuild.ext.sphinx_build']
 sage_docbuild_unified = True
 sage_bibtex_auto_bibliography = False
+# The complete reference catalogue also includes entries displayed in a
+# manual's bibliography.  These are intentional duplicates across documents;
+# duplicate local entries and missing citations are still diagnosed.
+suppress_warnings = ['bibtex.duplicate_citation']
 exclude_patterns = exclude_patterns + ['website', '**/_sage', '**/options']
 project = 'SageMath Documentation'
 html_title = project

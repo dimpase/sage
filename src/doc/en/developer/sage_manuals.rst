@@ -110,8 +110,9 @@ copies in the build directory::
     meson configure builddir -Dsphinx-jobs=4
     meson compile -C builddir doc-html-sphinx
 
-Its output is in ``builddir/src/doc/sphinx-html/en``.  The existing ``doc-html``
-and ``doc-pdf`` targets still build the split manuals, including translations.
+Its output is in ``builddir/src/doc/sphinx-html/en``; warnings fail this target.
+The existing ``doc-html`` and ``doc-pdf`` targets still build the split manuals,
+including translations.
 
 .. _chapter-sage_manuals_links:
 
