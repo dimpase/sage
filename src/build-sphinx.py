@@ -1,3 +1,4 @@
+# nodoctest
 """Run ordinary Sphinx with installed Sage ahead of the source checkout."""
 
 import sys
