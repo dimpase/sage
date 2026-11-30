@@ -26,7 +26,8 @@ def fixture(tmp_path):
     root = Path(__file__).resolve().parents[1]
     write(source / 'conf.py', f'''
 import sys
-sys.path.insert(0, {str(root)!r})
+# Keep installed Sage and its generated sage.config ahead of the checkout.
+sys.path.append({str(root)!r})
 import sage_docbuild
 sage_docbuild.__path__.append({str(modules)!r})
 extensions = ['sphinx.ext.autodoc', 'sage_docbuild.ext.sphinx_build',
