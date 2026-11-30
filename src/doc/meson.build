@@ -156,7 +156,9 @@ foreach type : ['inventory', 'html', 'pdf']
             '--source',
             meson.current_build_dir(),
           ],
-          depends: reference_inventory + [doc_bibliographies],
+          # First-pass inventories do not resolve cross-manual links and can
+          # run independently.  Only the final HTML/PDF passes need them all.
+          depends: [doc_bootstrap, doc_bibliographies],
         )
         other_documents_inventory += target
       endif
