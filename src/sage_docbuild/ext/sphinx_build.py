@@ -131,8 +131,20 @@ def reference_footer(app, relative_path, parent_docname, content):
         content[0] = content[0].replace('`Search Page <../search.html>`_', ':ref:`search`')
 
 
+def contents_navigation(app, pagename, templatename, context, doctree):
+    """Render the complete navigation tree once, on the contents page."""
+    if not getattr(app.config, 'sage_docbuild_unified', False):
+        return
+    if pagename == 'contents':
+        context['sage_contents_tree'] = context['toctree']
+    # Run before the theme's html-page-context hook. Furo otherwise builds and
+    # reparses the full tree for every page, even if its sidebar is not used.
+    context['toctree'] = lambda **options: ''
+
+
 def setup(app):
     app.connect('config-inited', prepare_sources, priority=400)
     app.connect('source-read', reference_source)
     app.connect('include-read', reference_footer)
+    app.connect('html-page-context', contents_navigation, priority=400)
     return {'parallel_read_safe': True, 'parallel_write_safe': True}

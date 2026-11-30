@@ -18,6 +18,7 @@ from sage_docbuild.conf import (  # noqa: E402
     exclude_patterns,
     extensions,
     html_common_static_path,
+    html_sidebars,
     html_theme_options,
     mathjax_path,
 )
@@ -36,6 +37,12 @@ exclude_patterns = exclude_patterns + ['website', '**/_sage', '**/options']
 project = 'SageMath Documentation'
 html_title = project
 html_short_title = project
+html_additional_pages = {'contents': 'sage-contents.html'}
+html_sidebars = {
+    pattern: ['sidebar/contents.html' if sidebar == 'sidebar/navigation.html' else sidebar
+              for sidebar in sidebars]
+    for pattern, sidebars in html_sidebars.items()
+}
 html_static_path = [path for path in html_common_static_path if Path(path).is_dir()]
 # Copy an installed MathJax into the output so the HTML can be served anywhere.
 # Python-only Sage installations need not have that separate asset package.

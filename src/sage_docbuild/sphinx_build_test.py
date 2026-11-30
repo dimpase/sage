@@ -159,6 +159,53 @@ def test_generator_removes_only_owned_pages(tmp_path, monkeypatch):
     assert manual.read_text() == 'Handwritten\n===========\n'
 
 
+@pytest.mark.parametrize('jobs', [1, 2])
+def test_single_contents_tree(tmp_path, jobs):
+    pytest.importorskip('furo')
+    source, _ = fixture(tmp_path)
+    templates = Path(__file__).resolve().parents[1] / 'doc/common/templates-furo'
+    for name in ['sage-contents.html', 'sidebar/contents.html']:
+        write(source / 'templates' / name, (templates / name).read_text())
+    calls = tmp_path / 'toctree-calls.txt'
+    conf = source / 'conf.py'
+    write(conf, conf.read_text() + f'''
+html_theme = 'furo'
+templates_path = ['templates']
+html_additional_pages = {{'contents': 'sage-contents.html'}}
+html_sidebars = {{'**': ['sidebar/contents.html']}}
+def track_toctree(app, pagename, templatename, context, doctree):
+    original = context['toctree']
+    def toctree(**options):
+        with open({str(calls)!r}, 'a') as stream:
+            stream.write(pagename + '\\n')
+        return original(**options)
+    context['toctree'] = toctree
+def setup(app):
+    app.add_config_value('sage_docbuild_unified', True, 'env')
+    app.connect('html-page-context', track_toctree, priority=100)
+''')
+    output = tmp_path / 'html'
+    sphinx(source, output, jobs=jobs)
+    assert calls.read_text().splitlines() == ['contents']
+    contents = (output / 'contents.html').read_text()
+    assert 'reference/alpha/sage_docbuild/fixture_alpha.html' in contents
+    assert 'reference/beta/sage_docbuild/fixture_beta.html' in contents
+    alpha = (output / 'reference/alpha/sage_docbuild/fixture_alpha.html').read_text()
+    assert 'href="../../../contents.html"' in alpha
+    assert '../../beta/sage_docbuild/fixture_beta.html#sage_docbuild.fixture_beta.target' in alpha
+    assert 'toctree-checkbox' not in alpha
+
+    # Sphinx regenerates additional pages on incremental builds, so the one
+    # contents tree must pick up additions without rewriting every sidebar.
+    write(source / 'reference/alpha/extra.rst', 'New document\n============\n')
+    index = source / 'reference/alpha/index.rst'
+    write(index, index.read_text() + '\n   extra\n')
+    calls.unlink()
+    sphinx(source, output, jobs=jobs)
+    assert calls.read_text().splitlines() == ['contents']
+    assert 'reference/alpha/extra.html' in (output / 'contents.html').read_text()
+
+
 def test_meson_entrypoint_keeps_installed_sage_first(tmp_path):
     pytest.importorskip('sage.config')
     launcher = Path(__file__).resolve().parents[1] / 'build-sphinx.py'
