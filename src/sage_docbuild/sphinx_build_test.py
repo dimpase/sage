@@ -159,6 +159,100 @@ def test_generator_removes_only_owned_pages(tmp_path, monkeypatch):
     assert manual.read_text() == 'Handwritten\n===========\n'
 
 
+@pytest.mark.parametrize('kind', ['rst', 'include', 'docstring', 'import'])
+def test_failed_build_reuses_unaffected_pages(tmp_path, kind):
+    source, modules = fixture(tmp_path)
+    output = tmp_path / 'html'
+    if kind == 'import':
+        # Source preparation fails before reading documents if an import is
+        # broken.  A previous build and its cross-references must survive.
+        sphinx(source, output)
+        cached = {path: path.stat().st_mtime_ns
+                  for path in output.rglob('*') if path.is_file()}
+    page = source / 'reference/alpha/index.rst'
+    if kind == 'include':
+        write(page, page.read_text() + '\n.. include:: details.txt\n')
+        broken = page.with_name('details.txt')
+        write(broken, '.. nonexistent-directive::\n')
+    elif kind == 'docstring':
+        broken = modules / 'fixture_alpha.py'
+        write(broken, broken.read_text().replace(
+            'The original documentation.', '.. nonexistent-directive::'))
+    elif kind == 'import':
+        broken = modules / 'fixture_alpha.py'
+        write(broken, broken.read_text() + "\nraise RuntimeError('broken import for recovery test')\n")
+    else:
+        broken = page
+        write(broken, broken.read_text() + '\n.. nonexistent-directive::\n')
+
+    log = sphinx(source, output, returncode=2 if kind == 'import' else 1)
+    if kind == 'import':
+        assert 'broken import for recovery test' in log
+        assert cached == {path: path.stat().st_mtime_ns for path in cached}
+        repaired_source = broken.read_text().replace(
+            "raise RuntimeError('broken import for recovery test')", '').replace(
+            'The original documentation.', 'The repaired documentation.')
+    else:
+        assert 'Unknown directive type "nonexistent-directive"' in log
+        repaired_source = broken.read_text().replace(
+            '.. nonexistent-directive::', 'The repaired documentation.')
+    unaffected = [
+        output / 'reference/beta/sage_docbuild/fixture_beta.html',
+        output / '.doctrees/reference/beta/sage_docbuild/fixture_beta.doctree',
+    ]
+    mtimes = {path: path.stat().st_mtime_ns for path in unaffected}
+    write(broken, repaired_source)
+    sphinx(source, output)
+    repaired = (output / 'reference/alpha/sage_docbuild/fixture_alpha.html'
+                if kind in {'docstring', 'import'} else output / 'reference/alpha/index.html')
+    assert 'The repaired documentation.' in repaired.read_text()
+    assert mtimes == {path: path.stat().st_mtime_ns for path in unaffected}
+    if kind == 'import':
+        assert ('../../alpha/sage_docbuild/fixture_alpha.html#sage_docbuild.fixture_alpha.caller'
+                in unaffected[0].read_text())
+
+
+def test_bibliography_dependency_preserves_uncited_pages(tmp_path):
+    source, _ = fixture(tmp_path)
+    index = source / 'index.rst'
+    write(index, index.read_text() + '   uncited\n')
+    write(source / 'uncited.rst', 'Unrelated page\n==============\n\nNo citations here.\n')
+    output = tmp_path / 'html'
+    sphinx(source, output)
+    unrelated = output / 'uncited.html'
+    before = unrelated.stat().st_mtime_ns
+    citing = [output / f'reference/{name}/sage_docbuild/fixture_{name}.html'
+              for name in ('alpha', 'beta')]
+    mtimes = {path: path.stat().st_mtime_ns for path in citing}
+    bibliography = source / 'references.bib'
+    write(bibliography, bibliography.read_text().replace('A shared reference', 'A corrected reference'))
+    sphinx(source, output)
+    assert 'A corrected reference' in (output / 'reference/references/index.html').read_text()
+    assert all(path.stat().st_mtime_ns != mtime for path, mtime in mtimes.items())
+    assert unrelated.stat().st_mtime_ns == before
+
+
+@pytest.mark.parametrize('citation', ['[NewEntry]_', ':cite:p:`NewEntry`'])
+def test_missing_citation_recovers_from_bibliography_edit(tmp_path, citation):
+    source, _ = fixture(tmp_path)
+    index = source / 'index.rst'
+    write(index, index.read_text() + '   needs_entry\n   uncited\n')
+    write(source / 'needs_entry.rst', f'A missing reference\n===================\n\nSee {citation}.\n')
+    write(source / 'uncited.rst', 'Unrelated page\n==============\n\nNo citations here.\n')
+    output = tmp_path / 'html'
+    assert 'NewEntry' in sphinx(source, output, returncode=1)
+    unrelated = output / 'uncited.html'
+    before = unrelated.stat().st_mtime_ns
+    bibliography = source / 'references.bib'
+    write(bibliography, bibliography.read_text() + '''
+@misc{NewEntry, author = {Example, Alice}, title = {The missing reference}, year = {2026}}
+''')
+    sphinx(source, output)
+    assert 'reference/references/index.html#newentry' in (output / 'needs_entry.html').read_text()
+    assert 'The missing reference' in (output / 'reference/references/index.html').read_text()
+    assert unrelated.stat().st_mtime_ns == before
+
+
 def test_shared_module_and_footer(tmp_path):
     source, modules = fixture(tmp_path)
     write(source / 'reference/footer.txt', '''Indices

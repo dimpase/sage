@@ -90,7 +90,7 @@ The English manuals can also be built as one Sphinx project, including the
 curated reference manual.  With Sage and its documentation dependencies
 installed in the active Python environment, run from the source checkout::
 
-    python -m sphinx -b html -j 4 src/doc/en build/sphinx-html/en
+    python -m sphinx -W --keep-going -b html -j 4 src/doc/en build/sphinx-html/en
 
 Open ``build/sphinx-html/en/index.html`` to view the result.  This is an
 opt-in build while the transition from the split manuals is being tested.
@@ -100,9 +100,13 @@ Generated module pages retain the existing reference-manual URLs.
 
 Sphinx manages the parallel workers (``-j``), cross-references, search index,
 and incremental cache.  Rerun the same command after editing documentation,
-module docstrings, or bibliography files.  Use ``-W --keep-going`` to make
-warnings fail the build, or ``-E`` to discard the cached environment.  The
-source directory must be writable when generated pages need to change.
+module docstrings, included files, or bibliography files.  After fixing an
+RST or import error, rerun the same command with the same output directory.
+The ``.doctrees`` cache lets Sphinx reuse unaffected pages and rebuild the
+changed documents and their dependents.  ``-W --keep-going`` reports errors
+while allowing other pages to finish.  Sphinx still regenerates its global
+index and search pages on each run; ``-E`` explicitly requests a full reread.
+The source directory must be writable when generated pages need to change.
 An installed MathJax is copied into the HTML output; otherwise the pages use
 the MathJax CDN to render mathematics.
 
