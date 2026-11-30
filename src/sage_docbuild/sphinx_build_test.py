@@ -159,6 +159,26 @@ def test_generator_removes_only_owned_pages(tmp_path, monkeypatch):
     assert manual.read_text() == 'Handwritten\n===========\n'
 
 
+def test_meson_entrypoint_keeps_installed_sage_first(tmp_path):
+    pytest.importorskip('sage.config')
+    launcher = Path(__file__).resolve().parents[1] / 'build-sphinx.py'
+    if not launcher.is_file():
+        pytest.skip('requires the source checkout')
+    checkout = tmp_path / 'checkout'
+    write(checkout / 'sage/__init__.py', "raise RuntimeError('source Sage shadows installed Sage')\n")
+    shutil.copy2(launcher, checkout / 'build-sphinx.py')
+    source, _ = fixture(tmp_path)
+    conf = source / 'conf.py'
+    write(conf, conf.read_text() + '\nimport sage.config\n')
+    result = subprocess.run(
+        [sys.executable, str(checkout / 'build-sphinx.py'), '-W', '--keep-going',
+         '-b', 'html', '-j', '2', str(source), str(tmp_path / 'html')],
+        capture_output=True, text=True, check=False,
+        env={**os.environ, 'PYTHONNOUSERSITE': '1'},
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 @pytest.mark.parametrize('kind', ['rst', 'include', 'docstring', 'import'])
 def test_failed_build_reuses_unaffected_pages(tmp_path, kind):
     source, modules = fixture(tmp_path)

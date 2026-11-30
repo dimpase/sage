@@ -197,14 +197,11 @@ alias_target('doc-pdf', [reference_pdf, other_documents_pdf])
 
 # One Sphinx environment for all English manuals.  Sphinx itself determines
 # which files need rebuilding, including dependencies in autodoc and BibTeX.
-sphinx_environment = environment()
-sphinx_environment.append('PYTHONPATH', meson.project_source_root() / 'src')
 run_target(
   'doc-html-sphinx',
   command: [
     py,
-    '-m',
-    'sphinx',
+    files('../build-sphinx.py'),
     '-W',
     '--keep-going',
     '-b',
@@ -214,6 +211,5 @@ run_target(
     meson.current_build_dir() / 'en',
     meson.current_build_dir() / 'sphinx-html/en',
   ],
-  env: sphinx_environment,
   depends: doc_bootstrap,
 )
