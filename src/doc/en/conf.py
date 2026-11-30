@@ -1,3 +1,4 @@
+# nodoctest
 """Build the English documentation as one ordinary Sphinx project."""
 
 import os
