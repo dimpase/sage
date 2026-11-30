@@ -346,3 +346,7 @@ Inline mathematics: :math:`x^2`.
         assert (output / '_static/output/chtml/fonts/test.woff').is_file()
     else:
         assert 'https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js' in html
+    if mode == 'missing':
+        before = (output / 'index.html').stat().st_mtime_ns
+        assert 'no targets are out of date' in sphinx(source, output)
+        assert (output / 'index.html').stat().st_mtime_ns == before
