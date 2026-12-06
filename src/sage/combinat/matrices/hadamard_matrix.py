@@ -110,7 +110,7 @@ from sage.rings.polynomial.polynomial_ring_constructor import PolynomialRing
 
 # Orders with a precomputed copy of the corresponding construction.
 _STORED_SDS = (3732, 4492, 5020, 5932)
-_STORED_BORDERED = (4792, 5788)
+_STORED_BORDERED = (2148, 2636, 3356, 3964, 4792, 5788)
 _STORED_COOPER_WALLIS = (2076, 3460, 4844, 5436, 6228, 6644, 7172, 7612,
                          7852, 8476, 8996)
 
@@ -2110,6 +2110,51 @@ def _hadamard_matrix_4792(check):
                          [S.tensor_product(J(ZZ, size, 1)), core]])
 
 
+def _cyclic_product_indices(factors):
+    """Return the flat indices of differences and inverses in the product group."""
+    differences = _group_difference_indices(factors)
+    return differences, [row[0] for row in differences]
+
+
+def _goethals_seidel_blocks(A, B, C, D, reversal):
+    """Return the four rows of blocks with the indicated column permutation."""
+    BR, CR, DR = (X.matrix_from_columns(reversal) for X in (B, C, D))
+    BT, CT, DT = (X.T.matrix_from_columns(reversal) for X in (B, C, D))
+    return [[A, BR, CR, DR],
+            [-BR, A, DT, -CT],
+            [-CR, -DT, A, BT],
+            [-DR, CT, -BT, A]]
+
+
+def _group_developed_rows(sequences, differences):
+    """Develop sign sequences on the group using its difference table."""
+    return [matrix(ZZ, [[sequence[j] for j in row] for row in differences])
+            for sequence in sequences]
+
+
+def _kumar_bordered_goethals_seidel(factors, quotient, sequences, corner, top, left):
+    """Build the bordered array of [Kumar2026]_ in the published order."""
+    from itertools import product
+
+    differences, inverse = _cyclic_product_indices(factors)
+    A, B, C, D = _group_developed_rows(
+        ([1 if c == '+' else -1 for c in row] for row in sequences),
+        differences,
+    )
+    # The certificate uses x+y for the unreversed off-diagonal sequences.
+    core = block_matrix(_goethals_seidel_blocks(A, B.T, C.T, D.T, inverse))
+    quotient_elements = {coords: i for i, coords in
+                         enumerate(product(*(range(q) for q in quotient)))}
+    cosets = [quotient_elements[tuple(x % q for x, q in zip(coords, quotient))]
+              for coords in product(*(range(f) for f in factors))]
+    indices = [j * len(quotient_elements) + coset for j in range(4) for coset in cosets]
+    corner = matrix(ZZ, [[1 if c == '+' else -1 for c in row] for row in corner])
+    top = matrix(ZZ, [[1 if c == '+' else -1 for c in row] for row in top])
+    left = matrix(ZZ, [[1 if c == '+' else -1 for c in row] for row in left])
+    return block_matrix([[corner, top.matrix_from_columns(indices)],
+                         [left.matrix_from_rows(indices), core]], subdivide=False)
+
+
 def hadamard_matrix_bordered_goethals_seidel(n, existence=False, check=True):
     r"""
     Construct a Hadamard matrix using a bordered Goethals-Seidel array.
@@ -2135,6 +2180,11 @@ def hadamard_matrix_bordered_goethals_seidel(n, existence=False, check=True):
     `-S` and the two borders repeat the entries of `S` along the
     corresponding rows or columns. Sage loads a precomputed copy of this
     array. The test suite verifies it against the construction.
+
+    Orders 2148, 2636, 3356 and 3964 are from [Kumar2026]_.
+    Their borders are constant on the cosets of subgroups of indices
+    3, 4, 8 and 4, respectively. Sage loads these four orders from
+    precomputed copies verified against their constructions.
 
     For a sequence `a` indexed by the development group, set
     `A_{x,y}=a_{y-x}`, and let `R` act by inversion in that group. The core is
@@ -2212,10 +2262,16 @@ def _construct_bordered_goethals_seidel(n, existence=False, check=True):
     from sage.combinat.matrices.hadamard_matrix_data import (
         ALPOGE_BORDERED_DATA,
         EKLO_BORDERED_DATA,
+        KUMAR_BORDERED_DATA,
     )
 
     if existence:
-        return n in ALPOGE_BORDERED_DATA or n in EKLO_BORDERED_DATA
+        return n in ALPOGE_BORDERED_DATA or n in EKLO_BORDERED_DATA or n in KUMAR_BORDERED_DATA
+    if n in KUMAR_BORDERED_DATA:
+        H = _kumar_bordered_goethals_seidel(*KUMAR_BORDERED_DATA[n])
+        if check:
+            assert is_hadamard_matrix(H)
+        return H
     if n in EKLO_BORDERED_DATA:
         factors, border, orbit, data = EKLO_BORDERED_DATA[n]
         top_pair_repetitions = 1
