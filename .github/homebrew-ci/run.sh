@@ -56,6 +56,20 @@ case "${1:?Expected dependencies, venv, build, verify, pytest, or doctest}" in
             brew install --force-bottle --only-dependencies "${bundles[@]}"
             brew missing "${bundles[@]}"
         fi
+        if [[ $RUNNER_OS == macOS ]]; then
+            # Other jobs can leave bottles targeting a newer macOS on this runner.
+            # Sage links PARI into every runtime Cython module, so even a linker
+            # warning becomes unexpected doctest output.
+            for lib in pari mpfi; do
+                probe=(clang -bundle -x c /dev/null -L"$brew_prefix/opt/$lib/lib" -l"$lib" -o /dev/null)
+                "${probe[@]}" 2>&1 | tee "$CI_RESULTS/$lib-link.log"
+                if grep -Fq 'which was built for newer version' "$CI_RESULTS/$lib-link.log"; then
+                    formula=$(brew list --formula --full-name "$lib")
+                    HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 brew reinstall --build-from-source "$formula"
+                    "${probe[@]}" -Wl,-fatal_warnings
+                fi
+            done
+        fi
         brew list --versions > "$CI_RESULTS/brew-versions.txt"
         brew info --json=v2 dimpase/tap/sagemath-deps dimpase/tap/sagemath-docbuild-deps \
             > "$CI_RESULTS/dependency-bottles.json"
